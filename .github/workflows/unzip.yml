@@ -23,7 +23,31 @@ jobs:
 
           archive = Path("Muntada-source.zip")
           target = Path("extracted")
+          conflicts = target / "_zip_conflicts"
           target.mkdir(exist_ok=True)
+
+          def save_conflict(source, relative):
+              destination = conflicts / (str(relative) + ".file")
+              destination.parent.mkdir(parents=True, exist_ok=True)
+              shutil.move(str(source), str(destination))
+
+          def ensure_directory(directory):
+              missing = []
+              current = directory
+              while current != target and not current.exists():
+                  missing.append(current)
+                  current = current.parent
+
+              if current.is_file():
+                  relative = current.relative_to(target)
+                  save_conflict(current, relative)
+              elif current.exists() and not current.is_dir():
+                  raise RuntimeError(f"Invalid path: {current}")
+
+              for item in reversed(missing):
+                  if item.exists() and item.is_file():
+                      save_conflict(item, item.relative_to(target))
+                  item.mkdir(exist_ok=True)
 
           with zipfile.ZipFile(archive) as z:
               for item in z.infolist():
@@ -45,14 +69,26 @@ jobs:
 
                   destination = target.joinpath(*parts)
 
-                  if item.is_dir():
-                      destination.mkdir(parents=True, exist_ok=True)
-                  else:
-                      destination.parent.mkdir(parents=True, exist_ok=True)
-                      with z.open(item) as src, destination.open("wb") as dst:
-                          shutil.copyfileobj(src, dst)
+                  ensure_directory(destination.parent)
 
-          print("ZIP extraction completed successfully")
+                  if item.is_dir():
+                      if destination.is_file():
+                          save_conflict(destination, path)
+                      destination.mkdir(parents=True, exist_ok=True)
+                      continue
+
+                  if destination.is_dir():
+                      destination = conflicts / (str(path) + ".file")
+                      destination.parent.mkdir(parents=True, exist_ok=True)
+
+                  if destination.exists():
+                      destination = conflicts / (str(path) + ".duplicate")
+                      destination.parent.mkdir(parents=True, exist_ok=True)
+
+                  with z.open(item) as src, destination.open("wb") as dst:
+                      shutil.copyfileobj(src, dst)
+
+          print("Extraction completed. Conflicts preserved separately.")
           PY
 
           cp -a extracted/. .
